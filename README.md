@@ -28,7 +28,7 @@ ESP32-S3 · MPU6050 · 4x MG996R · 2x N20 · PLA + TPU · MuJoCo sim · phone c
 - [2. Power options](#2-power-options)
 - [3. Printing](#3-printing)
 - [4. Assembly](#4-assembly)
-- [5. Wiring](#5-wiring)
+- [5. Wiring diagram](#5-wiring-diagram-reference)
 - [6. Firmware, one stage at a time](#6-firmware-one-stage-at-a-time)
 - [7. Simulation](#7-simulation-mujoco)
 - [8. Notes and limits](#8-notes-and-limits)
@@ -81,7 +81,8 @@ Crank angles are measured from straight down, + = toward the front.
 - 6x 608 ball bearings (8 x 22 x 7 mm, skateboard bearings), 3 per leg
 - M3 bolts: 4x M3x12 + 2x M3x20 for the leg joints (no nuts: they thread into the printed bushings), 2x M3x16 + nuts for the motor clamps, plus ~12x M3x8 for the frame
 - ~12 M3 heat-set inserts (or set `use_inserts = false` and screw into the plastic)
-- 2 small M2 screws (wheel hub onto the shaft flat), zip ties, a 20 mm velcro strap
+- 2 small M2 screws (wheel hub onto the shaft flat), zip ties, a 20 mm velcro strap, double-sided foam tape
+- ~16 female-female jumper wires, a small piece of protoboard + 4x 3-pin male headers (servo bus)
 
 **Filament:** PLA in white, blue and grey, plus TPU 95A for the tyres.
 
@@ -115,6 +116,7 @@ PLA, 0.20 mm layers, no supports. In Bambu Studio, import all the STLs, use righ
 | | `link_b.stl` | 2 | ⬛ Grey | **5** | **50% gyroid**, flat side down |
 | | `bushing.stl` | 4 | 🟦 Blue | 4 | 100%, collar down (print with plate 2) |
 | | `bushing_long.stl` | 2 | 🟦 Blue | 4 | 100%, collar down (print with plate 2) |
+| | `esp_riser.stl` | 2 | 🟦 Blue | 3 | 25%. **Only** for a deck with the old short ESP32 posts |
 | **4 · Tyres** | `tire.stl` | 2 | TPU 95A | 3 | 20%, external spool (not the AMS), Generic TPU profile |
 
 - One colour per plate, so no colour changes mid-print.
@@ -131,32 +133,94 @@ openscad -D 'part="crank"' -o stl/crank.stl cad/wheel_biped.scad
 
 ## 4. Assembly
 
-Front = the side with the front servos. Left and right are as seen from behind.
+Front = the side with the front servos. Left and right are as seen from behind. Work through the steps in order: the wiring is done while the deck is still off and easy to reach.
 
-1. **Inserts.** Iron at ~220 °C: the 4 posts at the top corners of the chassis and both ends of all 4 pillars.
-2. **Centre the servos.** Wire the servo signals and power (section 5), flash **stage3_legs**, type `pose90`. Do this *before* fitting any horns.
-3. **Servos into the chassis.** Push each one in from the outside, **shaft end up**, wire down through the floor hole. Fix it with the screws from the servo bag.
-4. **Cranks.** Screw each crank to a disc horn (2 to 4 small screws through the horn's holes into the crank's slots). With the servos still at 90°, push the horns on so the **front cranks point ~30° forward of straight down** and the **rear cranks ~55° backward**. The spline only allows 14° steps; pick the closest and the trim fixes the rest. Add the horn's centre screw through the hole in the crank.
-5. **Bearings and links.** Each leg has three 608 bearings, one in every passive joint.
-   - Press the bearings in: one at each end of link A and one at the top of link B. Each seat has a thin lip on one side; push the bearing in from the open side until it sits on the lip.
-   - Each joint is: M3 bolt (head sunk into the counterbore) → the part without the bearing → bushing collar → bushing spigot pressed into the bearing. The bolt cuts its own thread in the bushing, so no nut and no washers are needed. Tighten until the bushing is locked to that part (the bearing does all the turning), and stop before the plastic strips.
-   - Front crank + link A: `bushing` + M3x12, head on the servo side of the crank.
-   - Rear crank + link B: `bushing_long` (it spans link A's layer) + M3x20, head on the servo side of the crank.
-   - Link A + link B (the hole 75 mm down link B): `bushing` + M3x12, head on the outside of link B (the counterbore keeps it clear of the wheel).
+### 4.1 Prepare
 
-   Link B goes on the outside, with its motor block pointing in toward the body.
+**Step 1. Inserts.** Iron at ~220 °C: the 4 posts at the top corners of the chassis and both ends of all 4 pillars.
+
+**Step 2. MP1584 to 5.0 V.** Connect AA pack 2 to its `IN+` / `IN−`, put the multimeter on `OUT+` / `OUT−`, and turn the little screw until it reads **5.0 V**. Do this before it touches anything else.
+
+**Step 3. Servo bus.** Cut a piece of protoboard about 30 x 20 mm and solder four 3-pin male headers next to each other. Connect all the **middle** pins together (servo red, +) and all the pins on **one side** together (servo brown, −). The pins on the other side are the four orange signal pins. Solder the 1000 µF capacitor across + and − (the stripe on the capacitor goes to −), and two wires for AA pack 1: red to +, black to −. Mark the brown side with a marker so the plugs never go on backwards.
+
+**Step 4. Motor wires.** Solder about 30 cm of thin wire (two colours) to the two tabs of each N20.
+
+### 4.2 Mechanics
+
+**Step 5. Centre the servos.** Plug all four servos into the servo bus, AA pack 1 onto the bus, and the four signal wires from the bus onto the ESP32 (J1 `10` to `13`, see the pin map below), plus servo bus `−` to an ESP32 `G`. Power the ESP32 from USB, flash **stage3_legs**, type `pose90`. Unplug again. Do this *before* fitting any horns.
+
+**Step 6. Servos into the chassis.** Two per side, all four the same way.
+- Leave the rubber grommets and brass eyelets out. A rigid mount makes the legs stiffer, which helps the balancing.
+- Hold the servo with its **shaft end up** (toward the deck) and the shaft pointing **outward**.
+- Feed the connector through the opening first, then push the servo in from the outside, bottom first, until both tabs sit flat on the outside of the wall. It should slide in by hand. If it binds, look for a stringy edge or elephant's foot and trim it with a knife; don't force it.
+- Fix it with the 4 screws from the servo bag, through the tab holes into the 1.8 mm pilot holes. They cut their own thread, so stop as soon as the tab is clamped. (Chassis printed before 2026-11-23 has 2.5 mm holes, too big for the bag screws: use M3x10 or M3x12 screws there instead.)
+- Put a piece of tape on each servo cable near the plug and write its name on it: **RF** (right front), **RR** (right rear), **LF**, **LR**. Left and right as seen from behind.
+- Leave the cables hanging inside the box for now.
+
+<p align="center"><img src="docs/servo_mounting.png" width="620" alt="How the servos go into the chassis"></p>
+
+**Step 7. Cranks.** Screw each crank to a disc horn (2 to 4 small screws through the horn's holes into the crank's slots). With the servos still at 90°, push the horns on so the **front cranks point ~30° forward of straight down** and the **rear cranks ~55° backward**. The spline only allows 14° steps; pick the closest and the trim fixes the rest. Add the horn's centre screw through the hole in the crank.
+
+**Step 8. Bearings and links.** Each leg has three 608 bearings, one in every passive joint.
+- Press the bearings in: one at each end of link A and one at the top of link B. Each seat has a thin lip on one side; push the bearing in from the open side until it sits on the lip.
+- Each joint is: M3 bolt (head sunk into the counterbore) → the part without the bearing → bushing collar → bushing spigot pressed into the bearing. The bolt cuts its own thread in the bushing, so no nut and no washers are needed. Tighten until the bushing is locked to that part (the bearing does all the turning), and stop before the plastic strips.
+- Front crank + link A: `bushing` + M3x12, head on the servo side of the crank.
+- Rear crank + link B: `bushing_long` (it spans link A's layer) + M3x20, head on the servo side of the crank.
+- Link A + link B (the hole 75 mm down link B): `bushing` + M3x12, head on the outside of link B (the counterbore keeps it clear of the wheel).
+
+Link B goes on the outside, with its motor block pointing in toward the body.
 
 <p align="center"><img src="docs/leg_bearings.png" width="520" alt="Leg with the three 608 bearings"></p>
-6. **Motors.** Push each N20 into link B's block from the inside until the gearbox face is flush with the outer side of the link. Tighten the pinch bolt (M3x16 + nut).
-7. **Wheels.** Hub onto the shaft with an M2 screw onto the flat, then stretch the TPU tyre over the hub.
-8. **Deck.** ESP32 on the posts (pins down). MPU6050 flat on the centre pad, **X arrow pointing left-right**. MX1508 front left, servo supply front right, MP1584 under the ESP32. Bolt the deck to the chassis.
-9. **Top.** Pillars, top plate, battery pack(s) on top with velcro, visor on the two front grid holes.
 
-## 5. Wiring
+**Step 9. Motors and wheels.** Push each N20 into link B's block from the inside until the gearbox face is flush with the outer side of the link. Tighten the pinch bolt (M3x16 + nut). Put the hub on the shaft with an M2 screw onto the flat, then stretch the TPU tyre over the hub.
+
+### 4.3 Deck and cables
+
+<p align="center"><img src="docs/cable_routing.png" width="760" alt="Cable routing on the deck"></p>
+
+**Step 10. Parts onto the deck** (zip ties through the slots, except the ESP32):
+- **MP1584** lengthwise between the two ESP32 posts, before the ESP32 goes on.
+- **ESP32** on the two posts with **double-sided foam tape**, pins down, **USB end toward the robot's right side**. The posts only touch the board between the pin rows, so jumper wires can be pushed onto every pin from below. (A deck printed before 2026-11-23 has short, wide posts: tape one `esp_riser.stl` onto each.)
+- **MPU6050** flat on the centre pad, pins toward the ESP32, **X arrow pointing left-right**.
+- **MX1508** at the front left, **servo bus** at the front right.
+
+**Step 11. Wire the deck.** This is easiest with the deck upside down next to the robot. Every ESP32 wire is a female jumper pushed onto a pin from below.
+
+<p align="center"><img src="docs/esp32_pins.png" width="900" alt="ESP32 pin map"></p>
+
+| Wire | From | To (ESP32) |
+|---|---|---|
+| Servo signals | servo bus orange pins RF, RR, LF, LR | J1 `10`, `11`, `12`, `13` |
+| Motor control | MX1508 `IN1`, `IN2`, `IN3`, `IN4` | J1 `4`, `5`, `6`, `7` |
+| IMU | MPU6050 `VCC`, `GND`, `SDA`, `SCL` | J1 `3V3`, `G`, `8`, `9` |
+| 5 V (**power jumper**) | MP1584 `OUT+` | J1 `5V` |
+| Ground | MP1584 `OUT−` | any `G` on J3 |
+| Battery sense | pack 2 `+` → 22k → this pin, and 10k from this pin to `G` | J3 `1` (4th pin from the module end) |
+| Ground link | servo bus `−` | MP1584 `IN−` (this joins the two packs' minus) |
+
+Solder the 22k/10k divider on a scrap of protoboard near the MX1508, or straight onto the wires with heat-shrink.
+
+**Step 12. Servo cables.** Put the deck on the chassis without bolting it. Feed the two **left** servo cables up through the **left front slot** and the two **right** ones through the **right front slot**, and plug them into the servo bus in the order RF, RR, LF, LR, brown wire on the marked side. Then bolt the deck to the chassis (4x M3x8 into the corner posts). Tuck any spare cable inside the box.
+
+**Step 13. Motor wires.** Run each motor's wires up along the **inside** of link B (two small zip ties or tape). At the top of link B, leave a **slack loop of about 6 cm** between the leg and the body, then bring the wires up through the **rearmost hexagon hole** on that side of the deck. Left motor → MX1508 **motor A**, right motor → across the deck to **motor B**. Before tying anything down, power up, run `sweep` in stage 3 and watch the wires through the whole movement: nothing may pull tight or get caught in a crank. (If a wheel later spins the wrong way, flip `LEFT_INVERT` / `RIGHT_INVERT` in `config.h` instead of re-soldering.)
+
+### 4.4 Top and batteries
+
+**Step 14.** Screw the 4 pillars onto the deck (M3x8 from below), then the top plate onto the pillars, and the visor onto the two front grid holes.
+
+**Step 15.** Stack the two AA packs on the top plate with the velcro strap. Their wires go down through the **centre hole of the top plate**:
+- **Pack 1** (servos only) → servo bus `+` / `−`.
+- **Pack 2** (motors + ESP32) → MX1508 `+` / `−` **and** MP1584 `IN+` / `IN−` **and** the 22k of the battery divider.
+
+**Step 16.** Connect pack 2 first, then pack 1. To switch off, unplug both (or add a switch in each red wire).
+
+> **Before the first power-up:** MP1584 reads 5.0 V, no servo red wire touches the ESP32, both minus wires are joined, and the 5 V jumper is **pulled whenever the USB cable is in**.
+
+## 5. Wiring diagram (reference)
 
 <p align="center"><img src="docs/wiring.png" alt="Wiring diagram"></p>
 
-The diagram shows option B (2S + UBEC). For option A, replace the UBEC with AA pack 1 and the 2S pack with AA pack 2, and join both minus wires.
+The step-by-step wiring is in section 4.3. The diagram shows option B (2S + UBEC); for option A replace the UBEC with AA pack 1 and the 2S pack with AA pack 2, and join both minus wires.
 
 | From | To |
 |---|---|

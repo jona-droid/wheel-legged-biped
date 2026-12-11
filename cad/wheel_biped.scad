@@ -73,7 +73,7 @@ sv_shaft_off = 10.2;       // shaft centre from the near end of the body
 sv_tab_len   = 54.5;       // tab tip to tab tip
 sv_hole_dz   = 49.5;       // mounting hole spacing along the length
 sv_hole_dy   = 10.0;       // mounting hole spacing across
-sv_screw     = 2.5;        // pilot hole for the screws that come with the servo
+sv_screw     = 1.8;        // pilot for the small self-tapping screws from the servo bag (2.5 was far too big). Using M3 screws instead: 2.5
 horn_d       = 21.0;       // round disc horn that comes with generic MG996R kits (~20.5-21 mm)
 horn_t       = 2.6;        // disc thickness (recess depth in the crank)
 horn_hole_r  = 7.5;        // (unused now: the crank has radial slots that fit any hole circle)
@@ -110,7 +110,8 @@ pillar_d     = 9;
 pillar_h     = 40;
 post_xy      = [24, 27];   // chassis corner posts (deck bolts)
 pil_xy       = [44, 34];   // deck -> top pillars
-esp_len      = 63.0;  esp_w = 25.4;  esp_post_h = 14;
+esp_len      = 63.0;  esp_w = 25.4;  esp_post_h = 24;
+esp_post_w   = 18;         // across the board: stays between the pin rows (22.86 apart)
 esp_post_x   = 14;         // ESP32 posts at x = +-14 (clear of the deck bolts)
 esp_pin_dy   = 22.86;      // spacing of the two header rows
 batt_l       = 78;  batt_w = 41;     // 2x18650 holder footprint (measure yours)
@@ -242,15 +243,19 @@ module chassis() {
 // =====================================================================
 //  DECK: lid of the chassis. ESP32, MPU6050, MX1508, MP1584, servo UBEC.
 // =====================================================================
+// ESP32 posts: tall and narrow, so they touch the board only BETWEEN the two pin rows and
+// DuPont jumpers can be pushed onto every pin (housings hang down ~17 mm below the board).
+// Stick the board on with double-sided foam tape.
 module esp_post() {
-    pw = 8;  pd = esp_w + 4;
-    difference() {
-        translate([-pw/2, -pd/2, 0]) cube([pw, pd, esp_post_h]);
-        translate([-pw, -(esp_w+0.6)/2, esp_post_h-0.8]) cube([2*pw, esp_w+0.6, 2]);
-        translate([0, 0, esp_post_h-5]) cube([pw+2, 3.6, 2.2], center=true);
-        translate([0, 0, esp_post_h-5]) cube([3.6, pd+2, 2.2], center=true);
-        // channels for the two rows of header pins (0.9 in apart) so the board sits flat
-        for (sy=[-1,1]) translate([0, sy*esp_pin_dy/2, esp_post_h]) cube([pw+2, 4, 2*9], center=true);
+    translate([-4, -esp_post_w/2, 0]) cube([8, esp_post_w, esp_post_h]);
+}
+// For a deck printed with the OLD short posts (14 mm tall, full width): one of these on each
+// post lifts the board high enough for the jumpers to clear the old post. Tape it on.
+module esp_riser() {
+    old_h = 14;  h = 34 - old_h;     // board ends up 34 mm above the deck
+    union() {
+        translate([-4, -esp_post_w/2, 0]) cube([8, esp_post_w, h]);
+        translate([-4, -esp_post_w/2, -0.7]) cube([8, esp_post_w, 0.71]);   // drops into the old post's board recess
     }
 }
 module deck() {
@@ -540,6 +545,7 @@ if (part == "pillar")    pillar();
 if (part == "crank")     translate([0,0,link_t + horn_t]) rotate([180,0,0]) crank();   // horn recess up: no bridging
 if (part == "link_a")    link_a();
 if (part == "link_b")    link_b();
+if (part == "esp_riser")    translate([0,0,0.7]) esp_riser();
 if (part == "bushing")      bushing();
 if (part == "bushing_long") bushing_long();
 if (part == "wheel_hub") wheel_hub();
