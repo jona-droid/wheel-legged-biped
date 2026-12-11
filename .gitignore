@@ -9,3 +9,9 @@ sim/sim_*.png
 # OS
 .DS_Store
 Thumbs.db
+sim/rl/runs/
+sim/rl/logs/
+__pycache__/
+sim/rl/videos/
+sim/sim_*.png
+sim/MJMODEL.TXT

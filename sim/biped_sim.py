@@ -6,7 +6,7 @@ MuJoCo simulation of the wheel-legged biped, running the SAME controller as the 
     python biped_sim.py --test height      # stage 6: crouch to 75 mm, stand to 140 mm while balancing
     python biped_sim.py --test turn        # stage 6: drive in a circle, lean into the turn
     python biped_sim.py --depth 80         # balance at another fixed leg height
-    python biped_sim.py --view             # 3D viewer
+    python biped_sim.py --view             # 3D viewer (real time; --speed 0.3 for slow motion)
     python biped_sim.py --search           # grid-search robust balance gains
     python biped_sim.py --write-xml        # just write biped.xml (open it with `python -m mujoco.viewer`)
 
@@ -21,6 +21,8 @@ Action: two wheel commands (+ later the four servo targets). Randomise the knobs
 import argparse
 import math
 import os
+
+import time
 
 import mujoco
 import numpy as np
@@ -62,25 +64,25 @@ def xml(depth=0.110):
         return f"""
       <body name="{name}_crankF" pos="{x(X_CRANK)} {K.A:.4f} 0">
         <joint name="{name}_hipF" axis="1 0 0" damping="0.02" armature="0.002"/>
-        <geom type="capsule" fromto="0 0 0 0 0 {-K.L1:.4f}" size="0.005" mass="{M['crank']}" rgba="1 .6 0 1"/>
+        <geom type="capsule" fromto="0 0 0 0 0 {-K.L1:.4f}" size="0.005" mass="{M['crank']}" rgba=".18 .44 .82 1"/>
         <body name="{name}_linkA" pos="{x(X_A - X_CRANK)} 0 {-K.L1:.4f}">
           <joint name="{name}_kneeA" axis="1 0 0" damping="0.001"/>
-          <geom type="capsule" fromto="0 0 0 0 0 {-K.L2:.4f}" size="0.004" mass="{M['link_a']}" rgba=".55 .8 .9 1"/>
+          <geom type="capsule" fromto="0 0 0 0 0 {-K.L2:.4f}" size="0.004" mass="{M['link_a']}" rgba=".55 .58 .61 1"/>
           <site name="{name}_pinA" pos="{x(X_PIN - X_A)} 0 {-K.L2:.4f}" size="0.003"/>
         </body>
       </body>
       <body name="{name}_crankR" pos="{x(X_CRANK)} {-K.A:.4f} 0">
         <joint name="{name}_hipR" axis="1 0 0" damping="0.02" armature="0.002"/>
-        <geom type="capsule" fromto="0 0 0 0 0 {-K.L1:.4f}" size="0.005" mass="{M['crank']}" rgba="1 .6 0 1"/>
+        <geom type="capsule" fromto="0 0 0 0 0 {-K.L1:.4f}" size="0.005" mass="{M['crank']}" rgba=".18 .44 .82 1"/>
         <body name="{name}_linkB" pos="{x(X_B - X_CRANK)} 0 {-K.L1:.4f}">
           <joint name="{name}_kneeB" axis="1 0 0" damping="0.001"/>
-          <geom type="capsule" fromto="0 0 0 0 0 {-K.LB:.4f}" size="0.004" mass="{M['link_b']}" rgba=".2 .4 .6 1"/>
+          <geom type="capsule" fromto="0 0 0 0 0 {-K.LB:.4f}" size="0.004" mass="{M['link_b']}" rgba=".55 .58 .61 1"/>
           <geom type="box" pos="{x(-0.010)} 0 {-K.LB:.4f}" size="0.012 0.006 0.005" mass="{M['motor']}" rgba=".7 .7 .7 1"/>
           <site name="{name}_pinB" pos="{x(X_PIN - X_B)} 0 {-K.L2:.4f}" size="0.003"/>
           <body name="{name}_wheel" pos="{x(X_WHEEL - X_B)} 0 {-K.LB:.4f}">
             <joint name="{name}_wheel" axis="-1 0 0" damping="0.0002" frictionloss="0.002"/>
             <geom name="{name}_tire" type="cylinder" size="{WHEEL_R} 0.005" euler="0 90 0" mass="{M['wheel']}"
-                  contype="1" conaffinity="1" friction="1.0 0.01 0.001" rgba=".2 .2 .2 1"/>
+                  contype="1" conaffinity="1" friction="1.0 0.01 0.001" rgba=".12 .13 .15 1"/>
           </body>
         </body>
       </body>"""
@@ -92,10 +94,11 @@ def xml(depth=0.110):
     return f"""<mujoco model="wheel_biped">
   <compiler angle="degree"/>
   <option timestep="0.0005" integrator="implicitfast"/>
-  <visual><global offwidth="1280" offheight="720"/></visual>
+  <visual><global offwidth="1920" offheight="1080"/><headlight ambient=".35 .35 .35" diffuse=".5 .5 .5"/><quality shadowsize="4096"/></visual>
   <asset>
-    <texture name="grid" type="2d" builtin="checker" rgb1=".25 .26 .28" rgb2=".32 .33 .35" width="300" height="300"/>
-    <material name="grid" texture="grid" texrepeat="8 8" reflectance=".1"/>
+    <texture name="grid" type="2d" builtin="checker" rgb1=".30 .32 .35" rgb2=".38 .40 .43" width="300" height="300"/>
+    <material name="grid" texture="grid" texrepeat="20 20" reflectance=".08"/>
+    <texture name="sky" type="skybox" builtin="gradient" rgb1=".55 .65 .78" rgb2=".1 .12 .16" width="512" height="512"/>
   </asset>
   <default><geom contype="0" conaffinity="0"/></default>
   <worldbody>
@@ -105,11 +108,11 @@ def xml(depth=0.110):
       <freejoint name="root"/>
       <!-- origin = midway between the servo shafts -->
 {servo_geoms}
-      <geom name="box" type="box" pos="0 0 -0.012" size="0.0315 0.032 0.0295" mass="{M['chassis'] + M['screws']}" rgba=".27 .51 .71 .4"
+      <geom name="box" type="box" pos="0 0 -0.012" size="0.0315 0.032 0.0295" mass="{M['chassis'] + M['screws']}" rgba=".95 .95 .96 1"
             contype="1" conaffinity="1"/>
-      <geom type="box" pos="0 0 0.026" size="0.052 0.042 0.008" mass="{M['deck']}" rgba=".7 .75 .85 1"/>
-      <geom type="box" pos="0 0 0.063" size="0.052 0.042 0.002" mass="{M['top']}" rgba=".7 .75 .85 1"/>
-      <geom name="battery" type="box" pos="0 0 0.075" size="0.039 0.0205 0.010" mass="{M['battery']}" rgba="0 .5 0 1"/>
+      <geom type="box" pos="0 0 0.026" size="0.052 0.042 0.008" mass="{M['deck']}" rgba=".95 .95 .96 1"/>
+      <geom type="box" pos="0 0 0.063" size="0.052 0.042 0.002" mass="{M['top']}" rgba=".95 .95 .96 1"/>
+      <geom name="battery" type="box" pos="0 0 0.075" size="0.039 0.0205 0.010" mass="{M['battery']}" rgba=".25 .27 .3 1"/>
       <site name="imu" pos="0 0.006 0.023"/>
 {leg(1, 'R')}
 {leg(-1, 'L')}
@@ -204,6 +207,21 @@ def deadband_comp(u):
     return math.copysign(min(DEADBAND + abs(u) * (1 - DEADBAND), 1.0), u)
 
 
+_COM0 = {}
+
+
+def apply_com(m, com):
+    """Move the battery forward by com metres. The body's centre of mass is fixed when the model is
+    compiled, so moving the geom alone changes nothing: shift the chassis body's COM as well."""
+    g = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_GEOM, "battery")
+    b = m.geom_bodyid[g]
+    key = id(m)
+    if key not in _COM0:
+        _COM0[key] = (m.geom_pos[g].copy(), m.body_ipos[b].copy())
+    m.geom_pos[g] = _COM0[key][0] + [0, com, 0]
+    m.body_ipos[b] = _COM0[key][1] + [0, com * M["battery"] / m.body_mass[b], 0]
+
+
 def build_model(depth=0.110):
     return mujoco.MjModel.from_xml_string(xml(depth))
 
@@ -218,10 +236,10 @@ def set_pose(m, d, depth_r, depth_l=None):
 
 def simulate(gains, T=10.0, depth=0.110, start_tilt=2.0, push_at=(3.0,), push_force=1.2,
              drive=None, turn=None, height=None, motor=1.0, com=0.0, latency_steps=2,
-             noise=True, seed=0, viewer=False, lean_gain=0.5):
+             noise=True, seed=0, viewer=False, lean_gain=0.5, speed=1.0):
     rng = np.random.default_rng(seed)
     m = build_model(depth)
-    m.geom_pos[mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_GEOM, "battery")][1] += com
+    apply_com(m, com)
     for j in ("L_wheel", "R_wheel"):
         jid = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, j)
         m.dof_frictionloss[m.jnt_dofadr[jid]] = DEADBAND * STALL_TORQUE * motor * 0.9
@@ -252,6 +270,7 @@ def simulate(gains, T=10.0, depth=0.110, start_tilt=2.0, push_at=(3.0,), push_fo
     if viewer:
         from mujoco import viewer as mjviewer
         v = mjviewer.launch_passive(m, d)
+        wall0 = time.perf_counter()
     n = int(T / m.opt.timestep)
     fell = False
     for i in range(n):
@@ -295,7 +314,18 @@ def simulate(gains, T=10.0, depth=0.110, start_tilt=2.0, push_at=(3.0,), push_fo
                 d.xfrc_applied[body][1] = push_force
         mujoco.mj_step(m, d)
         if v is not None and i % 33 == 0:
+            if not v.is_running():          # window closed early: stop the run
+                break
             v.sync()
+            # pace the run: 1.0 = real time, 0.25 = four times slower
+            ahead = (t / speed) - (time.perf_counter() - wall0)
+            if ahead > 0:
+                time.sleep(ahead)
+    if v is not None:
+        print("done - the window stays open, close it to see the plot")
+        while v.is_running():
+            v.sync()
+            time.sleep(0.03)
     for k in log:
         log[k] = np.array(log[k])
     return fell, log
@@ -349,15 +379,18 @@ def plot(log, path, title):
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
+    HELP = dict(kp="tilt P gain", ki="tilt I gain", kd="tilt D gain", trim="balance-point offset, deg",
+                kv="speed-loop P gain", kvi="speed-loop I gain")
     for k, v in DEFAULT.items():
-        ap.add_argument(f"--{k}", type=float, default=v)
+        ap.add_argument(f"--{k}", type=float, default=v, help=f"{HELP[k]} (default {v})")
     ap.add_argument("--depth", type=float, default=110, help="fixed leg height (wheel axle below shafts), mm")
-    ap.add_argument("--motor", type=float, default=1.0)
-    ap.add_argument("--com", type=float, default=0.0)
-    ap.add_argument("--test", choices=["push", "height", "turn", "drive"], default="push")
-    ap.add_argument("--view", action="store_true")
-    ap.add_argument("--search", action="store_true")
-    ap.add_argument("--write-xml", action="store_true")
+    ap.add_argument("--motor", type=float, default=1.0, help="motor strength factor: 0.6 = 40%% weaker, 1.4 = 40%% stronger")
+    ap.add_argument("--com", type=float, default=0.0, help="shift the battery forward by this many metres, e.g. 0.004 (tests an off-centre weight)")
+    ap.add_argument("--test", choices=["push", "height", "turn", "drive"], default="push", help="which scenario to run (default push)")
+    ap.add_argument("--view", action="store_true", help="open the 3D MuJoCo window")
+    ap.add_argument("--speed", type=float, default=1.0, help="with --view: 1 = real time, 0.25 = 4x slower")
+    ap.add_argument("--search", action="store_true", help="grid-search robust gains (~5 min, no window)")
+    ap.add_argument("--write-xml", action="store_true", help="only write biped.xml and exit")
     a = ap.parse_args()
     if a.write_xml:
         open(os.path.join(HERE, "biped.xml"), "w").write(xml())
@@ -366,7 +399,7 @@ if __name__ == "__main__":
         search()
     else:
         g = {k: getattr(a, k) for k in DEFAULT}
-        kw = dict(depth=a.depth / 1000, motor=a.motor, com=a.com, viewer=a.view)
+        kw = dict(depth=a.depth / 1000, motor=a.motor, com=a.com, viewer=a.view, speed=a.speed)
         if a.test == "push":
             fell, log = simulate(g, T=10, push_at=(3.0, 6.5), **kw)
         elif a.test == "drive":

@@ -273,7 +273,8 @@ python biped_sim.py               # legs fixed at 110 mm, two pushes
 python biped_sim.py --test height # crouch to 75 mm and stand to 140 mm while balancing
 python biped_sim.py --test turn   # drive a circle and lean into it
 python biped_sim.py --depth 75    # balance at another fixed height
-python biped_sim.py --view        # 3D viewer
+python biped_sim.py --test drive --view              # 3D viewer, real time; stays open at the end
+python biped_sim.py --test drive --view --speed 0.3  # slow motion
 python biped_sim.py --search      # grid-search robust gains (~5 min)
 ```
 
@@ -285,7 +286,48 @@ The model has the real closed-loop legs (an equality constraint joins link A and
 
 Caveats: in the sim the robot swings about 15° when it first arms, so on hardware hold it near upright and let go gently. The motor parameters are estimates, so treat the gains as a starting point.
 
-**Toward RL.** `biped_sim.py` has what a Gymnasium environment needs: `build_model()`, `set_pose()`, the sensor readout and the motor model. A natural first task is to keep the PID for balance and learn the legs (height + lean), then replace the wheel controller too. Randomise motor strength, mass, latency and friction so the policy transfers to hardware.
+### 7.1 Reinforcement learning (PPO)
+
+`sim/rl/` trains a neural-network policy that balances the robot and follows the speed command, using PPO from stable-baselines3. The legs are held at a fixed height, as in firmware stages 4 and 5, and the policy drives the wheels.
+
+- **What the policy sees** is only what the real robot can measure (it has no wheel encoders): the tilt estimate from the same complementary filter as the firmware, the gyro tilt rate, a low-pass of its own wheel commands (the firmware's speed estimate), the joystick speed command, the leg height, and the last 3 steps of tilt, tilt rate and action.
+- **What it outputs:** one wheel command in [-1, 1], at 100 Hz.
+- **Domain randomisation**, new every episode: leg height 75 to 140 mm, motor strength x0.6 to 1.4, battery ±6 mm off-centre, 1 to 3 ticks of delay, gyro bias, sensor noise, starting tilt ±6°, random pushes and random speed commands.
+- **Reward:** stay upright, follow the speed command, keep commands smooth; falling ends the episode.
+
+```
+cd sim/rl
+pip install -r requirements.txt
+python train_ppo.py                          # one simulation per CPU core, 3 M steps
+python evaluate.py runs/ppo/best.zip         # PPO vs the firmware PID on 8 fixed test scenarios
+python play.py runs/ppo/best.zip --test push --speed 0.5     # watch it in the MuJoCo window
+python play.py --pid --test push             # the PID on the same test
+```
+
+On a 4-core laptop the sim runs at about 1,500 steps per second, so 3 M steps take about 35 minutes. The policy already balances whole episodes after about 300 k steps.
+
+**On ETH's Euler cluster:** `sim/rl/euler_train.sh` is a Slurm job (32 CPU cores, 5 M steps). The setup steps are at the top of the file. Submit it with `sbatch euler_train.sh`, then copy `runs/ppo/` back to your PC and run `play.py` there.
+
+**First result** (`pretrained/ppo_balance_1.5M.zip`, 1.5 M steps, ~17 min on 4 cores). Both controllers ran the same 8 scenarios, combining driving, pushes, weak motors, both leg-height extremes, an off-centre battery and extra delay. The PID stayed up in 4 of 8 and PPO in all 8, with less tilt and about half the speed error:
+
+<p align="center"><img src="docs/rl_ppo_vs_pid.png" width="760" alt="PPO vs PID"></p>
+
+`python play.py pretrained/ppo_balance_1.5M.zip --test "weak motors"` shows it without training anything.
+
+**Videos** (rendered with `python make_videos.py`, which needs no window; set `MUJOCO_GL=egl` on a Linux cluster):
+
+<p align="center"><img src="docs/duel_pid_vs_ppo.gif" width="640" alt="PID vs PPO"></p>
+
+| Clip | What it shows |
+|---|---|
+| [duel_pid_vs_ppo.mp4](docs/videos/duel_pid_vs_ppo.mp4) | PID and PPO side by side, motors 40% weaker, driving and a push: the PID falls, PPO doesn't |
+| [push_recovery.mp4](docs/videos/push_recovery.mp4) | three pushes, slow-motion replay around each one |
+| [one_policy_many_robots.mp4](docs/videos/one_policy_many_robots.mp4) | the same network on four different robots (heights, motors, battery position) |
+| [learning_progress.mp4](docs/videos/learning_progress.mp4) | the same test after 50k, 100k, 150k and 1.5 M training steps |
+
+<p align="center"><img src="docs/rl_training_curve.png" width="760" alt="Training curve"></p>
+
+**Next steps:** let the policy also control leg height and lean (stage 6), then export the small 64x64 network to C so it runs on the ESP32 in place of the PID.
 
 ## 8. Notes and limits
 
