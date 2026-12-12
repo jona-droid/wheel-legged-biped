@@ -377,7 +377,7 @@ Training curve of the parcours policy: [docs/rl_training_curve_parcours.png](doc
 
 **Sensing (same code path as the firmware).** Tilt comes from a complementary filter on the MPU-6050, at 200 Hz ($\Delta t$ = 5 ms):
 
-$$\hat\theta_t = 0.98\,\big(\hat\theta_{t-1} + \omega_x\,\Delta t\big) + 0.02\,\operatorname{atan2}(-a_y,\ a_z)$$
+$$\hat\theta_t = 0.98\,\big(\hat\theta_{t-1} + \omega_x\,\Delta t\big) + 0.02\,\mathrm{atan2}(-a_y,\ a_z)$$
 
 There are no wheel encoders, so speed is estimated from the robot's own wheel command $u$ with a 0.3 s low-pass, exactly as in the firmware:
 
@@ -385,7 +385,7 @@ $$\hat v_t = \hat v_{t-1} + \frac{\Delta t}{0.3\,\text{s}}\,\big(u_t - \hat v_{t
 
 **Policy.** A small neural network (2 hidden layers of 64, tanh) maps the observation $o_t$ to a Gaussian over the wheel command:
 
-$$a_t \sim \pi_\theta(a \mid o_t) = \mathcal N\big(\mu_\theta(o_t),\ \sigma^2\big),\qquad u_t = \operatorname{clip}(a_t, -1, 1)$$
+$$a_t \sim \pi_\theta(a \mid o_t) = \mathcal N\big(\mu_\theta(o_t),\ \sigma^2\big),\qquad u_t = \mathrm{clip}(a_t, -1, 1)$$
 
 $\sigma$ is learned too (it starts at $e^{-1}\approx 0.37$ and shrinks as the policy gets sure of itself). For the videos and on the robot the mean $\mu_\theta(o_t)$ is used.
 
@@ -409,7 +409,7 @@ $$\rho_t(\theta) = \frac{\pi_\theta(a_t \mid o_t)}{\pi_{\theta_\text{old}}(a_t \
 
 PPO maximises the clipped objective ($\epsilon = 0.2$), which stops one update from changing the policy too much:
 
-$$L^\text{CLIP}(\theta) = \mathbb E_t\Big[\min\big(\rho_t(\theta)\,\hat A_t,\ \operatorname{clip}(\rho_t(\theta),\,1-\epsilon,\,1+\epsilon)\,\hat A_t\big)\Big]$$
+$$L^\text{CLIP}(\theta) = \mathbb E_t\Big[\min\big(\rho_t(\theta)\,\hat A_t,\ \mathrm{clip}(\rho_t(\theta),\,1-\epsilon,\,1+\epsilon)\,\hat A_t\big)\Big]$$
 
 together with the value loss $L^V = \mathbb E_t\big[(V_\phi(o_t) - \hat G_t)^2\big]$, where $\hat G_t = \hat A_t + V_{\phi_\text{old}}(o_t)$ is the return target. Total loss, minimised with Adam (learning rate $3\cdot10^{-4}$):
 
