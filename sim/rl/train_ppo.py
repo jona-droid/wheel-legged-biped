@@ -32,6 +32,8 @@ def main():
     ap.add_argument("--name", default="ppo", help="run name, output goes to runs/<name>/")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--resume", default="", help="continue from a saved .zip")
+    ap.add_argument("--dynamic", action="store_true",
+                    help="parcours mode: random turns, height changes and leaning into turns while balancing")
     ap.add_argument("--ckpt-every", type=float, default=250_000, help="save a checkpoint every N steps")
     a = ap.parse_args()
 
@@ -40,8 +42,10 @@ def main():
     out = os.path.join(HERE, "runs", a.name)
     os.makedirs(out, exist_ok=True)
     vec = SubprocVecEnv if n_envs > 1 else DummyVecEnv
-    env = make_vec_env(BipedBalanceEnv, n_envs=n_envs, seed=a.seed, vec_env_cls=vec)
-    eval_env = make_vec_env(BipedBalanceEnv, n_envs=1, seed=a.seed + 1000)
+    env = make_vec_env(BipedBalanceEnv, n_envs=n_envs, seed=a.seed, vec_env_cls=vec,
+                       env_kwargs=dict(dynamic=a.dynamic))
+    eval_env = make_vec_env(BipedBalanceEnv, n_envs=1, seed=a.seed + 1000,
+                            env_kwargs=dict(dynamic=a.dynamic))
 
     if a.resume:
         model = PPO.load(a.resume, env=env, device="cpu")

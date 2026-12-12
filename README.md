@@ -327,7 +327,117 @@ On a 4-core laptop the sim runs at about 1,500 steps per second, so 3 M steps ta
 
 <p align="center"><img src="docs/rl_training_curve.png" width="760" alt="Training curve"></p>
 
-**Next steps:** let the policy also control leg height and lean (stage 6), then export the small 64x64 network to C so it runs on the ESP32 in place of the PID.
+**Next steps:** export the small 64x64 network to C so it runs on the ESP32 in place of the PID, then let the policy also choose the lean itself instead of the formula below.
+
+### 7.2 Parcours: driving, turning, leaning and crouching
+
+The second policy (`python train_ppo.py --dynamic`) is trained while the firmware's stage 6 layer moves the robot around: random **turn** commands, random **height** changes between 75 and 140 mm, and **leaning into turns** with a random strength. It then also sees the turn command, its roll angle, the lean and the current height (17 inputs instead of 14).
+
+`sim/rl/parcours.py` builds a course and drives it on its own: a slalom around 4 cones, a tight right-hand U-turn, and a limbo bar whose bottom edge is 212 mm above the floor. Standing at 110 mm the robot is 230 mm tall, so it has to crouch to 75 mm (196 mm tall) to get under it. The split of work is the same as on the real robot:
+
+| Layer | Does |
+|---|---|
+| Course driver ("joystick") | pure pursuit on the planned path: speed, turn and height commands |
+| Firmware layer | ramps the commands, turns with the wheels, ramps the legs, leans into turns |
+| PPO policy | balancing: one wheel command, 100 times per second |
+
+```
+python train_ppo.py --dynamic --steps 2.5e6 --name parcours   # optional: train your own (~45 min on 4 cores)
+python parcours.py pretrained/ppo_parcours.zip               # MuJoCo window (or runs/parcours/best.zip)
+python parcours.py pretrained/ppo_parcours.zip --pid         # same course with the firmware PID
+python parcours.py pretrained/ppo_parcours.zip --motor 0.6   # weaker motors
+python parcours_video.py pretrained/ppo_parcours.zip         # renders the videos below (MUJOCO_GL=egl on Linux)
+python plot_parcours.py pretrained/ppo_parcours.zip          # top view + lean/height plot
+```
+
+<p align="center"><img src="docs/parcours_ppo.gif" width="720" alt="PPO drives the parcours"></p>
+
+**Results** (`pretrained/ppo_parcours.zip`, 2.5 M steps, about 45 min on 4 cores):
+
+| Robot | PPO | Firmware PID |
+|---|---|---|
+| Normal | finished in 31.6 s | finished in 31.8 s |
+| Hard: motors 40% weaker, battery 5 mm off-centre, 3 pushes | finished in 30.4 s | fell at the first push (6.4 s), in the slalom |
+
+On the PPO runs the path error stays around 1.5 cm, the body leans up to 7° into the slalom turns and 4° in the U-turn (one leg up to 18 mm longer than the other), and the robot clears the bar by 20 mm at 75 mm leg height.
+
+<p align="center"><img src="docs/parcours_top_view.png" width="860" alt="Parcours top view, lean and height"></p>
+
+| Clip | What it shows |
+|---|---|
+| [parcours_ppo.mp4](docs/videos/parcours_ppo.mp4) | the full course with a chase camera, a map with the driven path, and live speed, height and lean |
+| [parcours_pid_vs_ppo.mp4](docs/videos/parcours_pid_vs_ppo.mp4) | PID and PPO on the hard robot, side by side: the PID falls in the slalom, PPO finishes |
+| [parcours_leaning.mp4](docs/videos/parcours_leaning.mp4) | slalom in slow motion from behind, leaning into turns vs not leaning |
+
+<p align="center"><img src="docs/parcours_leaning.gif" width="640" alt="Leaning into turns"></p>
+
+Training curve of the parcours policy: [docs/rl_training_curve_parcours.png](docs/rl_training_curve_parcours.png).
+
+### 7.3 How it works: the maths
+
+**Sensing (same code path as the firmware).** Tilt comes from a complementary filter on the MPU-6050, at 200 Hz ($\Delta t$ = 5 ms):
+
+$$\hat\theta_t = 0.98\,\big(\hat\theta_{t-1} + \omega_x\,\Delta t\big) + 0.02\,\operatorname{atan2}(-a_y,\ a_z)$$
+
+There are no wheel encoders, so speed is estimated from the robot's own wheel command $u$ with a 0.3 s low-pass, exactly as in the firmware:
+
+$$\hat v_t = \hat v_{t-1} + \frac{\Delta t}{0.3\,\text{s}}\,\big(u_t - \hat v_{t-1}\big)$$
+
+**Policy.** A small neural network (2 hidden layers of 64, tanh) maps the observation $o_t$ to a Gaussian over the wheel command:
+
+$$a_t \sim \pi_\theta(a \mid o_t) = \mathcal N\big(\mu_\theta(o_t),\ \sigma^2\big),\qquad u_t = \operatorname{clip}(a_t, -1, 1)$$
+
+$\sigma$ is learned too (it starts at $e^{-1}\approx 0.37$ and shrinks as the policy gets sure of itself). For the videos and on the robot the mean $\mu_\theta(o_t)$ is used.
+
+**Reward** per policy step (100 Hz), with true pitch $\theta$ in degrees, forward speed $v$ and commanded speed $v^\ast$ in m/s:
+
+$$r_t = \underbrace{0.5}_{\text{alive}} + \underbrace{0.5\,e^{-(\theta_t/10)^2}}_{\text{upright}} + \underbrace{e^{-\left((v_t - v^\ast_t)/0.15\right)^2}}_{\text{follow the speed command}} - \underbrace{0.1\,\min\!\big(25\,(a_t - a_{t-1})^2,\ 1\big)}_{\text{smooth commands}}$$
+
+and $-10$ once on a fall ($|\theta| > 40°$, $|\text{roll}| > 45°$ or the body touching the floor), which also ends the episode. Episodes last 10 s (1,000 steps).
+
+The goal is the discounted return, with $\gamma = 0.99$ (it looks about 100 steps = 1 s ahead):
+
+$$G_t = \sum_{k=0}^{\infty} \gamma^k\, r_{t+k}$$
+
+**Advantage (GAE).** A second network $V_\phi(o)$ (same size) learns to predict $G_t$. How much better an action was than expected is estimated with Generalised Advantage Estimation, $\lambda = 0.95$:
+
+$$\delta_t = r_t + \gamma\,V_\phi(o_{t+1}) - V_\phi(o_t),\qquad \hat A_t = \sum_{l=0}^{\infty} (\gamma\lambda)^l\,\delta_{t+l}$$
+
+**PPO update.** With the probability ratio between the new and the old policy
+
+$$\rho_t(\theta) = \frac{\pi_\theta(a_t \mid o_t)}{\pi_{\theta_\text{old}}(a_t \mid o_t)}$$
+
+PPO maximises the clipped objective ($\epsilon = 0.2$), which stops one update from changing the policy too much:
+
+$$L^\text{CLIP}(\theta) = \mathbb E_t\Big[\min\big(\rho_t(\theta)\,\hat A_t,\ \operatorname{clip}(\rho_t(\theta),\,1-\epsilon,\,1+\epsilon)\,\hat A_t\big)\Big]$$
+
+together with the value loss $L^V = \mathbb E_t\big[(V_\phi(o_t) - \hat G_t)^2\big]$, where $\hat G_t = \hat A_t + V_{\phi_\text{old}}(o_t)$ is the return target. Total loss, minimised with Adam (learning rate $3\cdot10^{-4}$):
+
+$$L = -L^\text{CLIP} + 0.5\,L^V$$
+
+One iteration: the parallel simulations collect 4,096 steps together, then 10 passes over them in mini-batches of 1,024. 1.5 M steps are about 370 iterations.
+
+**Firmware layer (stage 6) used by the parcours.** Turning drives the wheels differently, $u_R = u - \tau$, $u_L = u + \tau$. Leaning into a turn uses the centripetal acceleration $v\,\omega_z$ (speed estimate times gyro yaw rate):
+
+$$\varphi = k_\text{lean}\,\arctan\frac{\hat v\,\omega_z}{g},\qquad \Delta h = \tan\varphi \cdot x_\text{wheel},\qquad h_R = h - \Delta h,\quad h_L = h + \Delta h$$
+
+with $x_\text{wheel}$ = 76.7 mm (half the track), $\varphi$ smoothed over 0.25 s and $\Delta h$ limited to ±30 mm.
+
+**Course driver (pure pursuit).** Steer towards the path point $L$ = 22 cm ahead; with $\alpha$ the angle between the robot's heading and that point:
+
+$$\kappa = \frac{2\sin\alpha}{L},\qquad \tau = -\frac{\hat v\,\kappa}{9.7\ \text{rad/s}}$$
+
+(9.7 rad/s of yaw rate per unit of turn command, measured in the sim), and the speed command drops by up to 30 % when $|\alpha|$ is large.
+
+### 7.4 How these results were made
+
+1. **Model.** MuJoCo model of the real parts: closed five-bar legs (equality constraints), MG996R servos as position actuators, the N20 motors as a torque/speed line with a dead band, masses from the CAD, the IMU at its real position.
+2. **Baseline.** The firmware PID (tilt PID plus speed loop) was tuned in the sim with a grid search over the gains (`biped_sim.py --search`), scoring it on 8 hard cases.
+3. **Environment.** The policy only gets signals the real robot has, at the real loop rates, with sensor noise, gyro bias and 1 to 3 ticks of delay.
+4. **Reward, first try failed.** Quadratic penalties ($-\theta^2 - (v - v^\ast)^2$) made every step negative, so ending the episode early by falling *was* the best strategy, and the policy learned to fall. Making every term positive and bounded (above) fixed it: then each extra second upright is worth more, and it balanced whole episodes after about 300 k steps.
+5. **Domain randomisation** (height, motors, battery position, delay, start tilt, pushes, commands) so the policy can't rely on one exact robot: the real one will differ from the model.
+6. **Training.** PPO, 1.5 M steps (about 4 hours of simulated driving), 17 min on 4 CPU cores. The parcours policy: 2.5 M steps with turns, heights and leaning, about 45 min.
+7. **Evaluation** on fixed scenarios that neither controller trained on, with the same random seed for both, then the parcours.
 
 ## 8. Notes and limits
 
